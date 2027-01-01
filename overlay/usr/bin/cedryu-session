@@ -1,0 +1,60 @@
+#!/bin/sh
+UID_NUM="$(id -u)"
+export XDG_RUNTIME_DIR="/run/user/${UID_NUM}"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 0700 "$XDG_RUNTIME_DIR"
+
+export XDG_SESSION_TYPE=wayland
+[ -S /run/seatd.sock ] && export SEATD_SOCK=/run/seatd.sock
+
+mkdir -p "$HOME/.config/niri" "$HOME/.config/labwc"
+if [ ! -f "$HOME/.config/niri/.custom" ] && [ -f /etc/xdg/niri/config.kdl ]; then
+  cp -f /etc/xdg/niri/config.kdl "$HOME/.config/niri/config.kdl"
+fi
+if [ ! -f "$HOME/.config/labwc/.custom" ]; then
+  for f in rc.xml menu.xml environment autostart; do
+    [ -f "/etc/xdg/labwc/$f" ] && cp -f "/etc/xdg/labwc/$f" "$HOME/.config/labwc/$f"
+  done
+  chmod 0755 "$HOME/.config/labwc/autostart" 2>/dev/null || true
+fi
+
+HAS_3D=1
+if [ -f /sys/class/drm/card0/device/vendor ]; then
+  VENDOR="$(cat /sys/class/drm/card0/device/vendor 2>/dev/null)"
+  if [ "$VENDOR" = "0x1af4" ] || [ "$VENDOR" = "0x1234" ]; then
+    if ! dmesg 2>/dev/null | grep -qiE 'virgl|\+virgl'; then
+      HAS_3D=0
+    fi
+    export WLR_NO_HARDWARE_CURSORS=1
+  fi
+else
+  HAS_3D=0
+fi
+
+WANT_WM="${CEDRYU_WM:-cedryu-comp}"
+if [ "$WANT_WM" = "cedryu-comp" ] && [ -x /usr/bin/cedryu-comp ] && [ "$HAS_3D" = "1" ]; then
+  export XDG_CURRENT_DESKTOP=cedryu-comp
+  export RUST_LOG="${RUST_LOG:-info}"
+  if command -v dbus-run-session >/dev/null 2>&1; then
+    exec dbus-run-session -- /usr/bin/cedryu-comp --udev >/tmp/cedryu-comp.log 2>&1
+  else
+    exec /usr/bin/cedryu-comp --udev >/tmp/cedryu-comp.log 2>&1
+  fi
+elif [ "$WANT_WM" = "niri" ] && [ -x /usr/bin/niri ] && [ "$HAS_3D" = "1" ]; then
+  export XDG_CURRENT_DESKTOP=niri
+  if command -v dbus-run-session >/dev/null 2>&1; then
+    exec dbus-run-session -- niri --session >/tmp/niri.log 2>&1
+  else
+    exec niri --session >/tmp/niri.log 2>&1
+  fi
+else
+  [ "$HAS_3D" = "0" ] && export WLR_RENDERER=pixman
+  export WLR_NO_HARDWARE_CURSORS=1
+  export XDG_CURRENT_DESKTOP=labwc:wlroots
+  echo "NOTE: fallback to labwc (WANT_WM=$WANT_WM, HAS_3D=$HAS_3D)" >/tmp/cedryu-comp.log
+  if command -v dbus-run-session >/dev/null 2>&1; then
+    exec dbus-run-session -- labwc >/tmp/labwc.log 2>&1
+  else
+    exec labwc >/tmp/labwc.log 2>&1
+  fi
+fi

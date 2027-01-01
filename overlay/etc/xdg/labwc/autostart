@@ -1,0 +1,24 @@
+#!/bin/sh
+if [ -f /usr/share/backgrounds/cedryu-bloom.png ]; then
+  swaybg -i /usr/share/backgrounds/cedryu-bloom.png -m fill >/dev/null 2>&1 &
+else
+  swaybg -c '#0B1020' >/dev/null 2>&1 &
+fi
+
+if [ -x /usr/bin/cedryu-shell-bar ]; then
+  /usr/bin/cedryu-shell-bar --top  >/tmp/cedryu-topbar.log 2>&1 &
+  /usr/bin/cedryu-shell-bar --dock >/tmp/cedryu-dock.log 2>&1 &
+elif [ -x /usr/bin/cedryu-island-bar ]; then
+  /usr/bin/cedryu-island-bar >/tmp/cedryu-bar.log 2>&1 &
+fi
+
+command -v mako >/dev/null 2>&1 && mako >/dev/null 2>&1 &
+if command -v swayidle >/dev/null 2>&1 && command -v swaylock >/dev/null 2>&1; then
+  swayidle -w \
+    timeout 300 'swaylock -f -c 0B1020' \
+    timeout 420 'wlopm --off "*"' \
+    resume 'wlopm --on "*"' \
+    before-sleep 'swaylock -f -c 0B1020' >/dev/null 2>&1 &
+fi
+
+(sleep 0.35 && exec foot -T "Cedryu OS" /usr/bin/cedryu-welcome) >/dev/null 2>&1 &

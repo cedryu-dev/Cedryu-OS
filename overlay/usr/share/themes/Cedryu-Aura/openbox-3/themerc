@@ -1,0 +1,56 @@
+# Cedryu-Aura — macOS x Windows 11 x ChromeOS Fusion Theme
+
+border.width: 1
+padding.height: 8
+padding.width: 12
+window.titlebar.height: 34
+window.button.width: 24
+window.button.height: 24
+window.button.spacing: 6
+
+window.active.border.color: #3B4E6E
+window.active.title.bg: flat solid
+window.active.title.bg.color: #141B29
+window.active.label.text.color: #F1F5F9
+window.active.label.text.justify: center
+window.active.button.unpressed.image.color: #CBD5E1
+window.active.button.hover.bg.color: #141B29
+window.active.shadow.size: 48
+window.active.shadow.color: #00000068
+
+window.inactive.border.color: #1E283B
+window.inactive.title.bg: flat solid
+window.inactive.title.bg.color: #101622
+window.inactive.label.text.color: #64748B
+window.inactive.button.unpressed.image.color: #475569
+window.inactive.shadow.size: 28
+window.inactive.shadow.color: #00000042
+
+menu.width.min: 196
+menu.width.max: 320
+menu.border.width: 1
+menu.border.color: #2D3D57
+menu.items.bg: flat solid
+menu.items.bg.color: #141B29
+menu.items.text.color: #F1F5F9
+menu.items.active.bg: flat solid
+menu.items.active.bg.color: #1E334D
+menu.items.active.text.color: #7DD3FC
+menu.separator.width: 1
+menu.separator.color: #233046
+
+osd.bg: flat solid
+osd.bg.color: #141B29
+osd.border.width: 1
+osd.border.color: #3B4E6E
+osd.label.text.color: #F1F5F9
+osd.window-switcher.width: 560
+osd.window-switcher.padding: 14
+osd.window-switcher.item.padding.y: 8
+osd.window-switcher.item.active.border.width: 1
+osd.window-switcher.item.active.border.color: #38BDF8
+
+snapping.overlay.region.bg.enabled: yes
+snapping.overlay.region.bg.color: #38BDF824
+snapping.overlay.region.border.width: 1
+snapping.overlay.region.border.color: #7DD3FC

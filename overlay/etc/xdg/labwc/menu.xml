@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_menu>
+  <menu id="root-menu" label="Cedryu OS">
+    <item label="終端機 (Foot)">
+      <action name="Execute" command="foot" />
+    </item>
+    <item label="應用程式啟動器 (Alt+Space)">
+      <action name="Execute" command="/usr/bin/cedryu-launcher" />
+    </item>
+    <item label="Cedryu 控制中心 (Alt+C)">
+      <action name="Execute" command="foot --app-id=cedryu-panel -T 'Cedryu Control Center' /usr/bin/cedryu-panel" />
+    </item>
+    <separator />
+    <item label="重載桌面設定 (Reconfigure)">
+      <action name="Reconfigure" />
+    </item>
+    <item label="重新啟動系統">
+      <action name="Execute" command="sudo /sbin/reboot" />
+    </item>
+    <item label="安全關機">
+      <action name="Execute" command="sudo /sbin/poweroff" />
+    </item>
+  </menu>
+</openbox_menu>

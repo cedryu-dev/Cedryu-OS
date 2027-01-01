@@ -1,0 +1,20 @@
+#!/bin/sh
+case "$1" in
+  start)
+    UID_C="$(id -u cedryu 2>/dev/null)"
+    GID_C="$(id -g cedryu 2>/dev/null)"
+    if [ -n "$UID_C" ] && [ -n "$GID_C" ]; then
+      mkdir -p "/run/user/${UID_C}"
+      chown "${UID_C}:${GID_C}" "/run/user/${UID_C}"
+      chmod 0700 "/run/user/${UID_C}"
+    fi
+    if [ ! -S /run/seatd.sock ] && command -v seatd >/dev/null 2>&1; then
+      rm -f /run/seatd.sock
+      seatd -g video >/tmp/seatd.log 2>&1 &
+      sleep 1
+    elif [ -S /run/seatd.sock ]; then
+      chgrp video /run/seatd.sock 2>/dev/null || true
+    fi
+    ;;
+esac
+exit 0

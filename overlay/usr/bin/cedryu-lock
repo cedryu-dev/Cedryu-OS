@@ -1,0 +1,2 @@
+#!/bin/sh
+command -v swaylock >/dev/null 2>&1 && exec swaylock -f -c 090E14

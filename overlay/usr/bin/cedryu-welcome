@@ -1,0 +1,10 @@
+#!/bin/sh
+clear
+printf '\n'
+printf '  \033[38;2;56;189;248m◆  Cedryu OS 0.2.0\033[0m   \033[38;2;148;163;184mPure Rust niri · Real GPU Frosted Blur\033[0m\n\n'
+printf '  \033[38;2;148;163;184mKernel\033[0m     %s\n' "$(uname -r)"
+printf '  \033[38;2;148;163;184mSession\033[0m    %s\n' "${XDG_CURRENT_DESKTOP:-wayland}"
+printf '  \033[38;2;148;163;184mKeys\033[0m       Alt+Space 毛玻璃搜尋 · Alt+Enter 終端 · Alt+V 浮動/捲動平鋪 · Mod+O 全景總覽\n\n'
+printf '  \033[48;2;28;37;56m   \033[48;2;251;113;133m   \033[48;2;52;211;153m   \033[48;2;251;191;36m   \033[48;2;56;189;248m   \033[48;2;167;139;250m   \033[48;2;45;212;191m   \033[0m\n\n'
+export PS1='cedryu › '
+exec /bin/sh -i

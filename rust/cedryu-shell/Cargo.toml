@@ -1,0 +1,21 @@
+[package]
+name = "cedryu-shell"
+version = "0.2.0"
+edition = "2021"
+
+[workspace]
+
+[[bin]]
+name = "cedryu-bar"
+path = "src/bin/cedryu-bar.rs"
+
+[[bin]]
+name = "cedryu-panel"
+path = "src/bin/cedryu-panel.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

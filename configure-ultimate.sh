@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset LD_LIBRARY_PATH
+IND="$HOME/dev/cedryu-independent"
+BR="$IND/buildroot"
+
+cat > "$IND/cedryu_ultimate.fragment" <<EOF
+# BR2_ROOTFS_DEVICE_CREATION_STATIC is not set
+# BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_DEVTMPFS is not set
+# BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_MDEV is not set
+BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y
+BR2_TARGET_GENERIC_ISSUE="Cedryu OS 0.2.0 Ultimate (Zero-Distro Wayland + Rust)"
+BR2_ROOTFS_USERS_TABLES="$IND/users.table"
+BR2_ROOTFS_POST_BUILD_SCRIPT="board/qemu/x86_64/post-build.sh $IND/post-build-cedryu.sh"
+BR2_TARGET_TZ_INFO=y
+BR2_TARGET_LOCALTIME="Asia/Taipei"
+BR2_PACKAGE_CA_CERTIFICATES=y
+BR2_PACKAGE_SUDO=y
+BR2_PACKAGE_E2FSPROGS=y
+BR2_PACKAGE_KMOD=y
+BR2_PACKAGE_DBUS=y
+BR2_PACKAGE_SEATD=y
+BR2_PACKAGE_SEATD_BUILTIN=y
+BR2_PACKAGE_SEATD_DAEMON=y
+BR2_PACKAGE_MESA3D=y
+BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE=y
+BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_VIRGL=y
+BR2_PACKAGE_MESA3D_GBM=y
+BR2_PACKAGE_MESA3D_OPENGL_EGL=y
+BR2_PACKAGE_MESA3D_OPENGL_ES=y
+BR2_PACKAGE_WAYLAND=y
+BR2_PACKAGE_WAYLAND_PROTOCOLS=y
+BR2_PACKAGE_LIBINPUT=y
+BR2_PACKAGE_LIBXKBCOMMON=y
+BR2_PACKAGE_XKEYBOARD_CONFIG=y
+BR2_PACKAGE_FONTCONFIG=y
+BR2_PACKAGE_CAIRO=y
+BR2_PACKAGE_CAIRO_PNG=y
+BR2_PACKAGE_PANGO=y
+BR2_PACKAGE_WLROOTS=y
+BR2_PACKAGE_SWAY=y
+BR2_PACKAGE_SWAY_SWAYBAR=y
+BR2_PACKAGE_SWAYBG=y
+BR2_PACKAGE_FOOT=y
+BR2_PACKAGE_WMENU=y
+BR2_PACKAGE_DEJAVU=y
+BR2_PACKAGE_LIBERATION=y
+BR2_PACKAGE_FONT_AWESOME=y
+EOF
+
+cd "$BR"
+cp -f .config .config.bak.cli
+
+KEYS="$(grep -oE 'BR2_[A-Z0-9_]+' "$IND/cedryu_ultimate.fragment" | sort -u | paste -sd'|' -)"
+grep -vE "^(# )?(${KEYS})( |=)" .config > .config.tmp
+cat "$IND/cedryu_ultimate.fragment" >> .config.tmp
+mv .config.tmp .config
+make olddefconfig
+
+echo "=== 驗證關鍵套件啟用狀態 ==="
+for sym in BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV \
+           BR2_PACKAGE_SEATD \
+           BR2_PACKAGE_MESA3D_OPENGL_EGL \
+           BR2_PACKAGE_MESA3D_OPENGL_ES \
+           BR2_PACKAGE_WLROOTS \
+           BR2_PACKAGE_SWAY \
+           BR2_PACKAGE_SWAYBG \
+           BR2_PACKAGE_FOOT \
+           BR2_PACKAGE_WMENU \
+           BR2_PACKAGE_SUDO \
+           BR2_PACKAGE_E2FSPROGS \
+           BR2_PACKAGE_CA_CERTIFICATES; do
+  if grep -q "^${sym}=y" .config; then
+    echo "OK   ${sym}=y"
+  else
+    echo "FAIL ${sym} 未成功啟用"
+    exit 1
+  fi
+done
+echo "ALL ULTIMATE PACKAGES VERIFIED!"

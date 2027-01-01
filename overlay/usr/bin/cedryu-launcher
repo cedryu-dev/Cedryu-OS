@@ -1,0 +1,8 @@
+#!/bin/sh
+if [ -x /usr/bin/cedryu-spotlight ]; then
+  exec /usr/bin/cedryu-spotlight
+elif command -v fuzzel >/dev/null 2>&1; then
+  exec fuzzel
+else
+  exec wmenu-run -i -p 'Cedryu › '
+fi

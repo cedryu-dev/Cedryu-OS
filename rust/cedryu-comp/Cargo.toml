@@ -1,0 +1,29 @@
+[package]
+name = "cedryu-comp"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bitflags = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+libc = "0.2"
+
+[dependencies.smithay]
+git = "https://github.com/Smithay/smithay.git"
+rev = "0bb29c0e6719d72b8f77dfdd95d79cf0b6e78497"
+default-features = false
+features = [
+    "desktop",
+    "wayland_frontend",
+    "backend_winit",
+    "backend_udev",
+    "backend_drm",
+    "backend_gbm",
+    "backend_egl",
+    "backend_libinput",
+    "backend_session",
+    "backend_session_libseat",
+    "renderer_gl",
+    "renderer_multi",
+]
