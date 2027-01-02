@@ -1,4 +1,10 @@
 #!/bin/sh
+# Ensure systemd --user knows WAYLAND_DISPLAY and starts graphical session & portals
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LANG >/dev/null 2>&1 || true
+  systemctl --user start cedryu-session.target >/dev/null 2>&1 || true
+fi
+
 if [ -f /usr/share/backgrounds/cedryu-bloom.png ]; then
   swaybg -i /usr/share/backgrounds/cedryu-bloom.png -m fill >/dev/null 2>&1 &
 else
@@ -22,3 +28,9 @@ if command -v swayidle >/dev/null 2>&1 && command -v swaylock >/dev/null 2>&1; t
 fi
 
 (sleep 0.35 && exec foot -T "Cedryu OS" /usr/bin/cedryu-welcome) >/dev/null 2>&1 &
+
+# Cedryu Type (Fcitx 5 over Wayland text-input-v3)
+if [ -x /usr/bin/cedryu-type-ctl ] && [ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/fcitx5/profile" ]; then
+  /usr/bin/cedryu-type-ctl enable >/dev/null 2>&1 || true
+fi
+command -v fcitx5 >/dev/null 2>&1 && fcitx5 -d >/tmp/cedryu-fcitx5.log 2>&1 &

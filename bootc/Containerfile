@@ -1,0 +1,203 @@
+# syntax=docker/dockerfile:1.7
+# Cedryu OS v0.1.0 — Fedora bootc 不可變底座映像
+# 可透過 BASE_IMAGE 鎖定特定 Fedora 版號（例如 quay.io/fedora/fedora-bootc:43）
+
+ARG BASE_IMAGE=quay.io/fedora/fedora-bootc:latest
+ARG SYSEXT_RAW_FORMAT=erofs
+
+# =============================================================================
+# Stage 1: 編譯純 Rust 控制平面 cedryu-ctl（零外部 crate，對齊底座 glibc ABI）
+# =============================================================================
+FROM ${BASE_IMAGE} AS cedryu-ctl-builder
+
+RUN dnf -y install rust cargo gcc && dnf clean all
+
+ENV HOME=/build/.home CARGO_HOME=/build/.cargo
+WORKDIR /build/cedryu-ctl
+COPY crates/cedryu-ctl/Cargo.toml ./Cargo.toml
+COPY crates/cedryu-ctl/src ./src
+
+RUN mkdir -p "$HOME" "$CARGO_HOME" && cargo test --release && cargo build --release
+
+# =============================================================================
+# Stage 2: 在相同 Fedora ABI 下建置 cedryu-type v0.8.1 systemd-sysext (.raw)
+#          嚴格釘版於 tag v0.8.1 (SHA: c10a38ae9dd6983930b0e176505f88e4864991a6)
+# =============================================================================
+FROM ${BASE_IMAGE} AS cedryu-type-sysext
+
+ARG SYSEXT_RAW_FORMAT
+RUN dnf -y install \
+    git rust cargo gcc gcc-c++ cmake make pkgconf-pkg-config \
+    fcitx5-devel libchewing-devel \
+    squashfs-tools erofs-utils && \
+    dnf clean all
+
+ENV HOME=/build/.home CARGO_HOME=/build/.cargo
+WORKDIR /build/sysext
+COPY sysext/cedryu-type/build-sysext.sh ./build-sysext.sh
+RUN mkdir -p "$HOME" "$CARGO_HOME" && chmod +x ./build-sysext.sh && \
+    PREFIX=/usr \
+    LIBDIR=/usr/lib64 \
+    SYSEXT_ID=_any \
+    SYSEXT_VERSION_ID=0.1.0 \
+    RAW_FORMAT="${SYSEXT_RAW_FORMAT}" \
+    ./build-sysext.sh
+
+# =============================================================================
+# Stage 3: Cedryu OS v0.1.0 最終 Fedora bootc 不可變系統映像
+# =============================================================================
+FROM ${BASE_IMAGE}
+
+LABEL org.opencontainers.image.title="Cedryu OS" \
+      org.opencontainers.image.version="0.1.0" \
+      org.opencontainers.image.description="Immutable Fedora bootc desktop with labwc/niri, Fcitx 5 + cedryu-type v0.8.1 sysext, and cedryu-ctl"
+
+# 1. 安裝 Layer 4 Wayland 桌面、合成器與 cedryu-type v0.8.1 必備執行期相依
+RUN dnf -y install \
+    mesa-dri-drivers mesa-vulkan-drivers wayland-utils \
+    labwc niri foot swaybg \
+    fcitx5 fcitx5-configtool fcitx5-gtk4 fcitx5-qt6 libchewing \
+    google-noto-sans-cjk-ttc-fonts google-noto-serif-cjk-ttc-fonts \
+    glibc-langpack-zh \
+    python3 python3-gobject gtk4 \
+    wl-clipboard xdg-utils \
+    xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
+    systemd-udev zram-generator squashfs-tools erofs-utils && \
+    (dnf -y install --skip-unavailable scx-scheds gamescope || true) && \
+    dnf clean all
+
+# 2. 安裝 Layer 3 控制平面 cedryu-ctl 與 cedryu 捷徑
+COPY --from=cedryu-ctl-builder /build/cedryu-ctl/target/release/cedryu-ctl /usr/bin/cedryu-ctl
+RUN chmod 0755 /usr/bin/cedryu-ctl && ln -snf cedryu-ctl /usr/bin/cedryu
+
+# 3. 放入出廠預設 cedryu-type.raw 至 /usr/lib/extensions/
+#    日後快應用更新放置於 /var/lib/extensions/ 會自動優先覆蓋
+COPY --from=cedryu-type-sysext /build/sysext/out/cedryu-type.raw /usr/lib/extensions/cedryu-type.raw
+COPY --from=cedryu-type-sysext /build/sysext/out/cedryu-type.raw.sha256 /usr/lib/extensions/cedryu-type.raw.sha256
+RUN chmod 0644 /usr/lib/extensions/cedryu-type.raw /usr/lib/extensions/cedryu-type.raw.sha256
+
+# 4. 複製 Layer 3/4 宣告式設定、Wayland text-input-v3 環境、systemd --user 初始化與 labwc/niri 設定
+COPY overlay/etc/cedryu/cedryu.toml /etc/cedryu/cedryu.toml
+COPY overlay/etc/environment.d/60-cedryu-ime.conf /etc/environment.d/60-cedryu-ime.conf
+COPY overlay/etc/systemd/user/cedryu-ime-init.service /usr/lib/systemd/user/cedryu-ime-init.service
+RUN mkdir -p /usr/lib/systemd/user/graphical-session.target.wants && \
+    ln -snf ../cedryu-ime-init.service \
+      /usr/lib/systemd/user/graphical-session.target.wants/cedryu-ime-init.service
+
+COPY overlay/etc/xdg/labwc /etc/xdg/labwc
+COPY overlay/etc/xdg/niri /etc/xdg/niri
+COPY tests/verify-cedryu-type-integration.sh /usr/libexec/cedryu/verify-cedryu-type-integration.sh
+RUN chmod 0755 /usr/libexec/cedryu/verify-cedryu-type-integration.sh /etc/xdg/labwc/autostart
+
+# 5. Layer 1 純 ZRAM 低延遲基線 + /var/lib/extensions tmpfiles 規則
+RUN mkdir -p /usr/lib/sysctl.d /usr/lib/systemd/zram-generator.conf.d /usr/lib/tmpfiles.d && \
+    cat > /usr/lib/sysctl.d/99-cedryu-lowlatency.conf <<'SYSCTL'
+vm.swappiness = 150
+vm.page-cluster = 0
+vm.watermark_boost_factor = 0
+vm.watermark_scale_factor = 125
+SYSCTL
+RUN cat > /usr/lib/systemd/zram-generator.conf.d/99-cedryu-zram.conf <<'ZRAM'
+[zram0]
+zram-size = min(ram, 8192)
+compression-algorithm = zstd
+ZRAM
+RUN cat > /usr/lib/tmpfiles.d/cedryu-extensions.conf <<'TMPFILES'
+d /var/lib/extensions 0755 root root -
+d /var/lib/cedryu 0755 root root -
+TMPFILES
+
+# 6. 保留 Fedora 原生 ID 與 VERSION_ID（避免 bootc-image-builder 解析版本號報錯），改以 VARIANT_ID=cedryu 標記
+RUN sed -i -E '/^(NAME|PRETTY_NAME|VERSION|VARIANT|VARIANT_ID|HOME_URL)=/d' /usr/lib/os-release && \
+    printf '\n' >> /usr/lib/os-release && \
+    cat >> /usr/lib/os-release <<'OSREL'
+NAME="Cedryu OS"
+VERSION="0.1.0 (Obsidian)"
+PRETTY_NAME="Cedryu OS 0.1.0 (Fedora bootc)"
+VARIANT="Obsidian"
+VARIANT_ID=cedryu
+HOME_URL="https://github.com/cedryu-dev/Cedryu-OS"
+OSREL
+RUN ln -snf ../usr/lib/os-release /etc/os-release
+
+# 6c. 內建預設登入帳號 cedryu（供 bootc install to-disk 路線直接登入）
+RUN (test ! -f /etc/default/useradd || sed -i 's/^CREATE_MAIL_SPOOL=.*/CREATE_MAIL_SPOOL=no/' /etc/default/useradd) && \
+    (command -v systemd-sysusers >/dev/null 2>&1 && systemd-sysusers || true) && \
+    for g in wheel video input; do grep -q "^${g}:" /etc/group || getent group "$g" >> /etc/group || groupadd -r "$g"; done && \
+    useradd -M -d /var/home/cedryu -s /bin/bash -G wheel,video,input cedryu && \
+    rm -f /var/spool/mail/cedryu && \
+    echo 'cedryu:cedryu' | chpasswd && \
+    cat > /usr/lib/tmpfiles.d/cedryu-user.conf <<'USEREOF'
+d /var/home 0755 root root -
+d /var/home/cedryu 0700 cedryu cedryu -
+USEREOF
+
+# 6d. 系統預設語系、session target 與 /var/home 安全掛載選項
+RUN echo 'LANG=zh_TW.UTF-8' > /etc/locale.conf
+
+RUN cat > /usr/lib/systemd/user/cedryu-session.target <<'SESSION'
+[Unit]
+Description=Cedryu graphical session
+BindsTo=graphical-session.target
+After=graphical-session.target
+Wants=graphical-session.target xdg-desktop-portal.service cedryu-ime-init.service
+SESSION
+
+RUN install -d -m 0755 /usr/libexec/cedryu && \
+    cat > /usr/libexec/cedryu/mount-home-noexec.sh <<'HOMESH'
+#!/bin/sh
+set -eu
+HOME_MP="$(readlink -f /home)"
+[ -d "$HOME_MP" ] || exit 0
+
+if ! mountpoint -q "$HOME_MP"; then
+  mount --bind "$HOME_MP" "$HOME_MP"
+fi
+
+OPTS="$(findmnt -n -o OPTIONS --mountpoint "$HOME_MP")"
+for flag in noexec nosuid nodev; do
+  case ",$OPTS," in
+    *,"$flag",*) ;;
+    *) exec mount -o remount,bind,noexec,nosuid,nodev "$HOME_MP" ;;
+  esac
+done
+HOMESH
+RUN chmod 0755 /usr/libexec/cedryu/mount-home-noexec.sh && \
+    cat > /usr/lib/systemd/system/cedryu-home-noexec.service <<'HOMESVC'
+[Unit]
+Description=Bind-mount /var/home with noexec,nosuid,nodev
+After=local-fs.target systemd-tmpfiles-setup.service
+RequiresMountsFor=/var/home
+Before=systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/cedryu/mount-home-noexec.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+HOMESVC
+
+RUN cat > /usr/lib/systemd/system/cedryu-sysext-seed.service <<'SYSEXTSEED'
+[Unit]
+Description=Seed default cedryu-type sysext into /var/lib/extensions
+DefaultDependencies=no
+After=local-fs.target
+RequiresMountsFor=/var/lib
+Before=systemd-sysext.service sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -eu -c 'mkdir -p /var/lib/extensions; if [ ! -e /var/lib/extensions/cedryu-type.raw ]; then ln -snf /usr/lib/extensions/cedryu-type.raw /var/lib/extensions/cedryu-type.raw; fi'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target
+SYSEXTSEED
+
+# 7. 服務啟停（停用/鎖定 kmscon 避免搶占 /dev/dri/card0），並執行 bootc 合規檢查
+RUN (systemctl disable kmsconvt@tty1.service || true) && \
+    systemctl mask kmsconvt@tty1.service && \
+    systemctl enable getty@tty1.service cedryu-sysext-seed.service systemd-sysext.service cedryu-home-noexec.service && \
+    bootc container lint
