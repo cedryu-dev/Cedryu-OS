@@ -1,0 +1,7 @@
+[[customizations.user]]
+name = "cedryu"
+password = "cedryu"
+groups = ["wheel", "video", "input"]
+
+[customizations.kernel]
+append = "console=ttyS0,115200"

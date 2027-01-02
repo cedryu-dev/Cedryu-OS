@@ -1,0 +1,13 @@
+[Unit]
+Description=Cedryu OS First-Login IME Initialization (cedryu-type)
+PartOf=graphical-session.target
+Before=graphical-session.target
+ConditionPathExists=/usr/bin/cedryu-type-ctl
+ConditionPathExists=!%h/.config/fcitx5/profile
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/cedryu-type-ctl enable
+
+[Install]
+WantedBy=graphical-session.target

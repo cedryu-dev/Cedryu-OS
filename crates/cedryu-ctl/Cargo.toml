@@ -1,0 +1,7 @@
+[package]
+name = "cedryu-ctl"
+version = "0.1.0"
+edition = "2021"
+description = "Cedryu OS v0.1.0 declarative control plane, IME sync, and atomic undo ring"
+
+[dependencies]

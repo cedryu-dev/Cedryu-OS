@@ -124,3 +124,6 @@ binds {
 
     Mod+Shift+E { quit; }
 }
+
+// Cedryu Type (Fcitx 5 over Wayland text-input-v3)
+spawn-at-startup "sh" "-c" "if [ -x /usr/bin/cedryu-type-ctl ] && [ ! -f \"${XDG_CONFIG_HOME:-$HOME/.config}/fcitx5/profile\" ]; then /usr/bin/cedryu-type-ctl enable >/dev/null 2>&1 || true; fi; command -v fcitx5 >/dev/null 2>&1 && exec fcitx5 -d"

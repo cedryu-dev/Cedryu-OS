@@ -1,0 +1,20 @@
+# Cedryu OS v0.1.0 — 單一宣告式系統設定（SSOT）
+[system]
+edition = "cedryu-os"
+version = "0.1.0"
+base = "fedora-bootc"
+
+[ime]
+# 對應 ${XDG_CONFIG_HOME:-$HOME/.config}/fcitx5/conf/cedryu_type.conf（11 個持久化鍵）
+language_mode = "Trilingual"       # Trilingual | Bilingual
+vertical_candidate_list = true
+auto_switch = true
+autocomplete = true
+typo_correction = true
+smart_punctuation = true
+smart_helpers = true
+auto_spacing = false
+quick_punctuation = true
+page_size = 9                      # 5..=9
+feedback_threshold = 2             # 1..=5
+per_window_im_memory = true

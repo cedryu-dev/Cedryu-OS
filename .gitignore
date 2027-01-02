@@ -34,3 +34,8 @@ releases/
 *.key
 id_rsa*
 id_ed25519*
+
+# Build artifacts & sysext staging
+bootc/out/
+sysext/cedryu-type/.work/
+sysext/cedryu-type/out/

@@ -1,0 +1,15 @@
+.git/
+buildroot/
+buildroot-*/
+releases/
+rust/niri-src/
+**/target/
+sysext/cedryu-type/.work/
+*.qcow2
+*.erofs
+*.raw
+*.iso
+*.img
+*.tar.xz
+*.tar.gz
+*.log
