@@ -101,9 +101,7 @@ unsafe fn link_program(
     gl.AttachShader(prog, fs);
 
     let a_pos = CString::new("a_pos").unwrap();
-    let a_uv = CString::new("a_uv").unwrap();
     gl.BindAttribLocation(prog, 0, a_pos.as_ptr());
-    gl.BindAttribLocation(prog, 1, a_uv.as_ptr());
 
     gl.LinkProgram(prog);
     gl.DeleteShader(vs);
@@ -450,16 +448,8 @@ impl KawaseBlur {
         gl.BindBuffer(ffi::ARRAY_BUFFER, vbo);
         let stride = (4 * std::mem::size_of::<f32>()) as i32;
         gl.EnableVertexAttribArray(0);
+        gl.DisableVertexAttribArray(1);
         gl.VertexAttribPointer(0, 2, ffi::FLOAT, ffi::FALSE, stride, std::ptr::null());
-        gl.EnableVertexAttribArray(1);
-        gl.VertexAttribPointer(
-            1,
-            2,
-            ffi::FLOAT,
-            ffi::FALSE,
-            stride,
-            (2 * std::mem::size_of::<f32>()) as *const _,
-        );
     }
 
     unsafe fn run_kawase(
@@ -587,7 +577,7 @@ impl KawaseBlur {
         let layer_id = self.layer_tex.as_ref().unwrap().tex_id();
         let p = self.progs.as_ref().unwrap();
 
-        let _fbo_st_res = renderer
+        let fbo_st = renderer
             .with_context(|gl| unsafe {
                 let guard = GlStateGuard::save(gl);
                 Self::run_kawase(gl, p, &self.mip_tex, &self.mip_sizes, bg_id, self.blur_bg_tex, offset);
@@ -601,23 +591,13 @@ impl KawaseBlur {
                 Self::bind_quad(gl, p.quad_vbo);
                 let fbo_st = gl.CheckFramebufferStatus(ffi::FRAMEBUFFER);
                 gl.DrawArrays(ffi::TRIANGLES, 0, 6);
-                let gl_err = gl.GetError();
                 gl.Flush();
                 guard.restore(gl);
-                (fbo_st, gl_err)
+                fbo_st
             })
             .map_err(|e| format!("bg blur pass failed: {e:?}"))?;
-        let _cedryu_blur_diag_logged = ();
-        static DIAG_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dc = DIAG_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if dc < 3 || dc % 120 == 0 {
-            tracing::info!(
-                "blur diag frame={dc}: size={}x{} bg_id={bg_id} final_id={final_id} layer_id={layer_id} fbo_status=0x{:x} gl_err=0x{:x} bg_elems={}",
-                w, h, _fbo_st_res.0, _fbo_st_res.1, bg_elems.len()
-            );
-        }
-        if _fbo_st_res.0 != ffi::FRAMEBUFFER_COMPLETE {
-            return Err(format!("final_tex FBO incomplete: 0x{:x}", _fbo_st_res.0));
+        if fbo_st != ffi::FRAMEBUFFER_COMPLETE {
+            return Err(format!("final_tex FBO incomplete: 0x{fbo_st:x}"));
         }
 
         let focused_surf = state.seat.get_keyboard().and_then(|k| k.current_focus());

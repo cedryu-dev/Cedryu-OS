@@ -29,6 +29,7 @@ pub struct Smallvil {
 
     pub space: Space<Window>,
     pub minimized_windows: Vec<crate::ssd::MinimizedEntry>,
+    pub next_min_id: u64,
     pub blur_enabled: bool,
     pub loop_signal: LoopSignal,
 
@@ -90,6 +91,8 @@ impl Smallvil {
 
         // Setup a wayland socket that will be used to accept clients
         let socket_name = Self::init_wayland_listener(display, event_loop);
+        Self::init_dock_ipc(event_loop);
+        Self::write_minimized_tsv_slice(&[]);
 
         // Get the loop signal, used to stop the event loop
         let loop_signal = event_loop.get_signal();
@@ -100,6 +103,7 @@ impl Smallvil {
 
             space,
             minimized_windows: Vec::new(),
+            next_min_id: 1,
             blur_enabled: std::env::var("CEDRYU_BLUR").map(|v| v != "0").unwrap_or(true),
             loop_signal,
             socket_name,
@@ -220,17 +224,190 @@ impl ClientData for ClientState {
 
 
 impl Smallvil {
-    /// 真正最小化作用中視窗（從畫面 Space 卸載，保留 Wayland surface 存活）
+    fn runtime_file_path(leaf: &str) -> std::path::PathBuf {
+        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+            std::path::PathBuf::from(dir).join(leaf)
+        } else {
+            let uid = unsafe { libc::geteuid() };
+            std::path::PathBuf::from(format!("/run/user/{uid}/{leaf}"))
+        }
+    }
+
+    fn sanitize_tsv_field(s: &str, fallback: &str) -> String {
+        let cleaned: String = s
+            .chars()
+            .map(|c| if matches!(c, '\t' | '\n' | '\r') { ' ' } else { c })
+            .collect();
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            fallback.to_string()
+        } else {
+            trimmed.chars().take(80).collect()
+        }
+    }
+
+    fn extract_window_meta(window: &smithay::desktop::Window) -> (String, String) {
+        if let Some(top) = window.toplevel() {
+            let (app_id, title) = smithay::wayland::compositor::with_states(top.wl_surface(), |states| {
+                if let Some(data) = states
+                    .data_map
+                    .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+                {
+                    if let Ok(guard) = data.lock() {
+                        let a = guard.app_id.clone().unwrap_or_default();
+                        let t = guard.title.clone().unwrap_or_default();
+                        return (a, t);
+                    }
+                }
+                (String::new(), String::new())
+            });
+            let clean_app = Self::sanitize_tsv_field(&app_id, "window");
+            let clean_title = Self::sanitize_tsv_field(&title, &clean_app);
+            (clean_app, clean_title)
+        } else {
+            ("window".to_string(), "Window".to_string())
+        }
+    }
+
+    pub fn write_minimized_tsv_slice(entries: &[crate::ssd::MinimizedEntry]) {
+        let final_path = Self::runtime_file_path("cedryu-minimized.tsv");
+        let tmp_path = Self::runtime_file_path("cedryu-minimized.tsv.tmp");
+        let mut out = String::new();
+        for e in entries {
+            out.push_str(&format!("{}\t{}\t{}\n", e.id, e.app_id, e.title));
+        }
+        if std::fs::write(&tmp_path, out.as_bytes()).is_ok() {
+            let _ = std::fs::rename(&tmp_path, &final_path);
+        }
+    }
+
+    pub fn sync_minimized_ipc(&mut self) {
+        use smithay::reexports::wayland_server::Resource;
+        let before = self.minimized_windows.len();
+        self.minimized_windows.retain(|e| {
+            e.window
+                .toplevel()
+                .map(|t| t.wl_surface().is_alive())
+                .unwrap_or(false)
+        });
+        if self.minimized_windows.len() != before {
+            tracing::info!(
+                "Pruned closed minimized windows: {} -> {}",
+                before,
+                self.minimized_windows.len()
+            );
+        }
+        Self::write_minimized_tsv_slice(&self.minimized_windows);
+    }
+
+    pub fn prune_dead_minimized(&mut self) {
+        use smithay::reexports::wayland_server::Resource;
+        let has_dead = self.minimized_windows.iter().any(|e| {
+            !e.window
+                .toplevel()
+                .map(|t| t.wl_surface().is_alive())
+                .unwrap_or(false)
+        });
+        if has_dead {
+            self.sync_minimized_ipc();
+        }
+    }
+
+    fn activate_restored_window(&mut self, entry: crate::ssd::MinimizedEntry) {
+        use smithay::utils::SERIAL_COUNTER;
+        self.space.map_element(entry.window.clone(), entry.saved_loc, true);
+        self.space.raise_element(&entry.window, true);
+        if let Some(surf) = entry.window.toplevel().map(|t| t.wl_surface().clone()) {
+            if let Some(kbd) = self.seat.get_keyboard() {
+                kbd.set_focus(self, Some(surf), SERIAL_COUNTER.next_serial());
+            }
+        }
+    }
+
+    /// 真正最小化作用中視窗（從畫面 Space 卸載，寫入 TSV 供底部 Dock 即時顯示）
     pub fn minimize_window(&mut self, window: smithay::desktop::Window) {
+        use smithay::utils::SERIAL_COUNTER;
         let saved_loc = self.space.element_location(&window).unwrap_or_default();
+        let (app_id, title) = Self::extract_window_meta(&window);
+        let id = self.next_min_id;
+        self.next_min_id = self.next_min_id.wrapping_add(1).max(1);
+
         self.space.unmap_elem(&window);
-        self.minimized_windows.push(crate::ssd::MinimizedEntry { window, saved_loc });
+        self.minimized_windows.push(crate::ssd::MinimizedEntry {
+            id,
+            app_id,
+            title: title.clone(),
+            window,
+            saved_loc,
+        });
+
+        let next_focus = self
+            .space
+            .elements()
+            .next_back()
+            .and_then(|w| w.toplevel().map(|t| t.wl_surface().clone()));
+        if let Some(kbd) = self.seat.get_keyboard() {
+            kbd.set_focus(self, next_focus, SERIAL_COUNTER.next_serial());
+        }
+
+        tracing::info!("Minimized window id={id} title={title:?}");
+        self.sync_minimized_ipc();
+    }
+
+    /// 依指定 ID 精準還原最小化視窗（供底部 Dock 點擊個別圖示呼叫）
+    pub fn restore_minimized_by_id(&mut self, target_id: u64) {
+        self.prune_dead_minimized();
+        if let Some(pos) = self.minimized_windows.iter().position(|e| e.id == target_id) {
+            let entry = self.minimized_windows.remove(pos);
+            tracing::info!("Restoring minimized window id={} title={:?}", entry.id, entry.title);
+            self.activate_restored_window(entry);
+            self.sync_minimized_ipc();
+        }
     }
 
     /// 還原最近一個最小化的視窗並置頂聚焦
     pub fn restore_last_minimized(&mut self) {
+        self.prune_dead_minimized();
         if let Some(entry) = self.minimized_windows.pop() {
-            self.space.map_element(entry.window.clone(), entry.saved_loc, true);
+            tracing::info!("Restoring last minimized window id={} title={:?}", entry.id, entry.title);
+            self.activate_restored_window(entry);
+            self.sync_minimized_ipc();
         }
+    }
+
+    fn init_dock_ipc(event_loop: &mut smithay::reexports::calloop::EventLoop<Self>) {
+        use std::os::unix::net::UnixDatagram;
+        use smithay::reexports::calloop::{generic::Generic, Interest, Mode, PostAction};
+
+        let sock_path = Self::runtime_file_path("cedryu-ipc.sock");
+        let _ = std::fs::remove_file(&sock_path);
+        let sock = match UnixDatagram::bind(&sock_path) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!("Failed to bind Dock IPC socket {:?}: {e}", sock_path);
+                return;
+            }
+        };
+        let _ = sock.set_nonblocking(true);
+
+        let _ = event_loop
+            .handle()
+            .insert_source(Generic::new(sock, Interest::READ, Mode::Level), |_, sock, state| {
+                let mut buf = [0u8; 256];
+                while let Ok(n) = sock.recv(&mut buf) {
+                    let msg = String::from_utf8_lossy(&buf[..n]);
+                    for line in msg.lines() {
+                        let cmd = line.trim();
+                        if cmd == "restore:last" {
+                            state.restore_last_minimized();
+                        } else if let Some(rest) = cmd.strip_prefix("restore:") {
+                            if let Ok(id) = rest.trim().parse::<u64>() {
+                                state.restore_minimized_by_id(id);
+                            }
+                        }
+                    }
+                }
+                Ok(PostAction::Continue)
+            });
     }
 }

@@ -15,6 +15,8 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -25,13 +27,28 @@
 #define DOCK_BAR_H 86
 #define DOCK_EXCL_H 64
 #define BTN_LEFT 0x110
+#define MAX_MIN_WINS 8
+#define MAX_HITBOXES 24
 
 typedef enum { MODE_TOP = 0, MODE_DOCK = 1 } BarMode;
 typedef enum {
-    ACT_NONE = 0, ACT_LAUNCHER, ACT_TERM, ACT_PANEL, ACT_MONITOR, ACT_FILES, ACT_POWER
+    ACT_NONE = 0,
+    ACT_LAUNCHER,
+    ACT_TERM,
+    ACT_PANEL,
+    ACT_MONITOR,
+    ACT_FILES,
+    ACT_POWER,
+    ACT_RESTORE_BASE = 100
 } ActionId;
-typedef struct { double x, y, w, h; ActionId action; } Hitbox;
+
+typedef struct { double x, y, w, h; int action; } Hitbox;
 typedef struct { uint64_t total; uint64_t idle; } CpuSample;
+typedef struct {
+    uint64_t id;
+    char app_id[64];
+    char title[128];
+} MinWinItem;
 
 typedef struct {
     BarMode mode;
@@ -47,12 +64,96 @@ typedef struct {
     int width, height;
     bool configured, running, needs_redraw;
     double ptr_x, ptr_y;
-    ActionId hovered;
-    Hitbox hits[12];
+    int hovered;
+    Hitbox hits[MAX_HITBOXES];
     int hit_count;
     CpuSample prev_cpu;
     int cpu_pct;
+    MinWinItem min_wins[MAX_MIN_WINS];
+    int min_count;
+    char min_sig[1024];
 } BarState;
+
+static void get_runtime_path(char *buf, size_t sz, const char *leaf) {
+    const char *dir = getenv("XDG_RUNTIME_DIR");
+    if (dir && dir[0]) {
+        snprintf(buf, sz, "%s/%s", dir, leaf);
+    } else {
+        snprintf(buf, sz, "/run/user/%u/%s", (unsigned)getuid(), leaf);
+    }
+}
+
+static void send_ipc_restore(uint64_t win_id) {
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    get_runtime_path(addr.sun_path, sizeof(addr.sun_path), "cedryu-ipc.sock");
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return;
+    char msg[64];
+    int n = snprintf(msg, sizeof(msg), "restore:%llu\n", (unsigned long long)win_id);
+    if (n > 0) {
+        (void)sendto(fd, msg, (size_t)n, MSG_DONTWAIT, (struct sockaddr *)&addr, sizeof(addr));
+    }
+    close(fd);
+}
+
+static bool poll_minimized_list(BarState *st) {
+    char path[256];
+    get_runtime_path(path, sizeof(path), "cedryu-minimized.tsv");
+    FILE *f = fopen(path, "r");
+    char sig[1024];
+    sig[0] = '\0';
+    size_t sig_used = 0;
+
+    MinWinItem parsed[MAX_MIN_WINS];
+    int cnt = 0;
+
+    if (f) {
+        char line[320];
+        while (cnt < MAX_MIN_WINS && fgets(line, sizeof(line), f)) {
+            size_t len = strlen(line);
+            while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+            if (len == 0) continue;
+
+            if (sig_used + len + 2 < sizeof(sig)) {
+                memcpy(sig + sig_used, line, len);
+                sig_used += len;
+                sig[sig_used++] = '\n';
+                sig[sig_used] = '\0';
+            }
+
+            char *tab1 = strchr(line, '\t');
+            if (!tab1) continue;
+            *tab1 = '\0';
+            char *tab2 = strchr(tab1 + 1, '\t');
+            const char *app_s = tab1 + 1;
+            const char *title_s = "";
+            if (tab2) {
+                *tab2 = '\0';
+                title_s = tab2 + 1;
+            }
+            unsigned long long id_val = strtoull(line, NULL, 10);
+            if (id_val == 0) continue;
+            parsed[cnt].id = (uint64_t)id_val;
+            snprintf(parsed[cnt].app_id, sizeof(parsed[cnt].app_id), "%s", app_s[0] ? app_s : "app");
+            snprintf(parsed[cnt].title, sizeof(parsed[cnt].title), "%s", title_s[0] ? title_s : parsed[cnt].app_id);
+            cnt++;
+        }
+        fclose(f);
+    }
+
+    if (cnt == st->min_count && strcmp(sig, st->min_sig) == 0) {
+        return false;
+    }
+    st->min_count = cnt;
+    memcpy(st->min_wins, parsed, sizeof(MinWinItem) * (size_t)cnt);
+    snprintf(st->min_sig, sizeof(st->min_sig), "%s", sig);
+    if (st->hovered >= ACT_RESTORE_BASE + cnt) {
+        st->hovered = ACT_NONE;
+    }
+    return true;
+}
 
 static void spawn_cmd(const char *cmd) {
     pid_t pid = fork();
@@ -68,7 +169,14 @@ static void spawn_cmd(const char *cmd) {
     }
 }
 
-static void trigger_action(ActionId act) {
+static void trigger_action(BarState *st, int act) {
+    if (act >= ACT_RESTORE_BASE) {
+        int idx = act - ACT_RESTORE_BASE;
+        if (idx >= 0 && idx < st->min_count) {
+            send_ipc_restore(st->min_wins[idx].id);
+        }
+        return;
+    }
     switch (act) {
     case ACT_LAUNCHER:
         spawn_cmd("exec /usr/bin/cedryu-launcher");
@@ -183,14 +291,30 @@ static void draw_text(cairo_t *cr, PangoLayout *layout, const char *text,
     pango_cairo_show_layout(cr, layout);
 }
 
-static void add_hitbox(BarState *st, double x, double y, double w, double h, ActionId act) {
-    if (st->hit_count < 12) st->hits[st->hit_count++] = (Hitbox){x, y, w, h, act};
+static void add_hitbox(BarState *st, double x, double y, double w, double h, int act) {
+    if (st->hit_count < MAX_HITBOXES) st->hits[st->hit_count++] = (Hitbox){x, y, w, h, act};
+}
+
+static void draw_tooltip(cairo_t *cr, PangoLayout *layout, int bar_w, double center_x, double dock_y, const char *tip) {
+    double tw = 0, th = 0;
+    measure_text(layout, tip, &tw, &th);
+    double tip_w = tw + 18.0, tip_h = 20.0;
+    double tip_x = center_x - tip_w / 2.0, tip_y = dock_y - tip_h - 4.0;
+    if (tip_x < 8.0) tip_x = 8.0;
+    if (tip_x + tip_w > (double)bar_w - 8.0) tip_x = (double)bar_w - 8.0 - tip_w;
+    rounded_rect(cr, tip_x, tip_y, tip_w, tip_h, 9.0);
+    cairo_set_source_rgba(cr, 0.075, 0.105, 0.165, 0.92);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.18);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+    draw_text(cr, layout, tip, tip_x + 9.0, tip_y + tip_h / 2.0, 0.96, 0.98, 1.0, 0.96);
 }
 
 static void draw_squircle_icon(cairo_t *cr, double x, double y, double sz,
                                double r1, double g1, double b1,
                                double r2, double g2, double b2,
-                               bool hovered, ActionId kind) {
+                               bool hovered, int kind) {
     rounded_rect(cr, x, y + 2.5, sz, sz, 11.0);
     cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, hovered ? 0.42 : 0.28);
     cairo_fill(cr);
@@ -259,6 +383,37 @@ static void draw_squircle_icon(cairo_t *cr, double x, double y, double sz,
         cairo_stroke(cr);
         cairo_move_to(cr, cx, cy - 8.2);
         cairo_line_to(cr, cx, cy - 0.5);
+        cairo_stroke(cr);
+    } else if (kind >= ACT_RESTORE_BASE) {
+        /* 最小化視窗縮圖圖示：微縮圓角視窗框 + 標題列三圓點 + 青綠上升還原箭頭 */
+        rounded_rect(cr, cx - 10.5, cy - 8.0, 21.0, 16.0, 3.2);
+        cairo_set_source_rgba(cr, 0.95, 0.98, 1.0, 0.16);
+        cairo_fill_preserve(cr);
+        cairo_set_source_rgba(cr, 0.95, 0.98, 1.0, 0.88);
+        cairo_set_line_width(cr, 1.5);
+        cairo_stroke(cr);
+
+        cairo_move_to(cr, cx - 10.0, cy - 3.2);
+        cairo_line_to(cr, cx + 10.0, cy - 3.2);
+        cairo_set_source_rgba(cr, 0.95, 0.98, 1.0, 0.45);
+        cairo_set_line_width(cr, 1.0);
+        cairo_stroke(cr);
+
+        cairo_set_source_rgba(cr, 1.00, 0.38, 0.35, 0.95);
+        cairo_arc(cr, cx + 6.8, cy - 5.6, 1.2, 0, 6.283185); cairo_fill(cr);
+        cairo_set_source_rgba(cr, 0.16, 0.78, 0.25, 0.95);
+        cairo_arc(cr, cx + 3.4, cy - 5.6, 1.2, 0, 6.283185); cairo_fill(cr);
+        cairo_set_source_rgba(cr, 1.00, 0.74, 0.18, 0.95);
+        cairo_arc(cr, cx + 0.0, cy - 5.6, 1.2, 0, 6.283185); cairo_fill(cr);
+
+        cairo_set_source_rgba(cr, 0.38, 0.93, 0.82, 0.98);
+        cairo_set_line_width(cr, 1.9);
+        cairo_move_to(cr, cx - 3.8, cy + 3.2);
+        cairo_line_to(cr, cx,       cy - 0.6);
+        cairo_line_to(cr, cx + 3.8, cy + 3.2);
+        cairo_stroke(cr);
+        cairo_move_to(cr, cx, cy - 0.4);
+        cairo_line_to(cr, cx, cy + 5.6);
         cairo_stroke(cr);
     }
 }
@@ -349,7 +504,9 @@ static void draw_dock_bar(BarState *st, cairo_t *cr, PangoLayout *layout) {
     int w = st->width, h = st->height;
     const double icon_sz = 40.0, icon_gap = 12.0, div_w = 14.0, pad_x = 14.0, dock_h = 54.0;
     const double dock_y = (double)h - dock_h - 8.0;
-    const double dock_w = pad_x * 2 + icon_sz * 6 + icon_gap * 4 + div_w + icon_gap;
+    const int mc = st->min_count;
+    const double min_extra = (mc > 0) ? (div_w + (double)mc * (icon_sz + icon_gap)) : 0.0;
+    const double dock_w = pad_x * 2 + icon_sz * 6 + icon_gap * 4 + div_w + icon_gap + min_extra;
     const double dock_x = ((double)w - dock_w) / 2.0;
 
     struct wl_region *reg = wl_compositor_create_region(st->compositor);
@@ -374,7 +531,7 @@ static void draw_dock_bar(BarState *st, cairo_t *cr, PangoLayout *layout) {
     cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
 
-    typedef struct { ActionId act; const char *tip; double r1,g1,b1,r2,g2,b2; } DockItem;
+    typedef struct { int act; const char *tip; double r1,g1,b1,r2,g2,b2; } DockItem;
     static const DockItem items[6] = {
         { ACT_LAUNCHER, "應用程式啟動器", 0.055, 0.647, 0.914, 0.220, 0.741, 0.973 },
         { ACT_TERM,     "終端機 (Foot)",  0.118, 0.161, 0.231, 0.200, 0.255, 0.333 },
@@ -386,7 +543,7 @@ static void draw_dock_bar(BarState *st, cairo_t *cr, PangoLayout *layout) {
 
     double ix = dock_x + pad_x;
     for (int i = 0; i < 6; i++) {
-        if (i == 5) {
+        if (i == 5 && mc == 0) {
             double dx = ix + div_w / 2.0 - icon_gap / 2.0;
             cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.16);
             cairo_set_line_width(cr, 1.0);
@@ -394,7 +551,49 @@ static void draw_dock_bar(BarState *st, cairo_t *cr, PangoLayout *layout) {
             cairo_line_to(cr, dx, dock_y + dock_h - 12.0);
             cairo_stroke(cr);
             ix += div_w;
+        } else if (i == 5 && mc > 0) {
+            double dx1 = ix + div_w / 2.0 - icon_gap / 2.0;
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.18);
+            cairo_set_line_width(cr, 1.0);
+            cairo_move_to(cr, dx1, dock_y + 12.0);
+            cairo_line_to(cr, dx1, dock_y + dock_h - 12.0);
+            cairo_stroke(cr);
+            ix += div_w;
+
+            for (int m = 0; m < mc; m++) {
+                int m_act = ACT_RESTORE_BASE + m;
+                bool m_hov = (st->hovered == m_act);
+                double m_iy = dock_y + (dock_h - icon_sz) / 2.0 - (m_hov ? 3.5 : 0.0);
+                draw_squircle_icon(cr, ix, m_iy, icon_sz,
+                                   0.110, 0.220, 0.345,
+                                   0.175, 0.365, 0.525,
+                                   m_hov, m_act);
+                if (m_hov) {
+                    rounded_rect(cr, ix + icon_sz / 2.0 - 7.0, dock_y + dock_h - 4.5, 14.0, 2.6, 1.3);
+                    cairo_set_source_rgba(cr, 0.38, 0.93, 0.82, 0.96);
+                    cairo_fill(cr);
+
+                    char tip_buf[192];
+                    snprintf(tip_buf, sizeof(tip_buf), "還原：%s", st->min_wins[m].title);
+                    draw_tooltip(cr, layout, w, ix + icon_sz / 2.0, dock_y, tip_buf);
+                } else {
+                    cairo_arc(cr, ix + icon_sz / 2.0, dock_y + dock_h - 3.6, 2.3, 0, 6.283185);
+                    cairo_set_source_rgba(cr, 0.996, 0.737, 0.180, 0.95);
+                    cairo_fill(cr);
+                }
+                add_hitbox(st, ix - 4.0, dock_y, icon_sz + 8.0, dock_h, m_act);
+                ix += icon_sz + icon_gap;
+            }
+
+            double dx2 = ix + div_w / 2.0 - icon_gap / 2.0;
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.16);
+            cairo_set_line_width(cr, 1.0);
+            cairo_move_to(cr, dx2, dock_y + 12.0);
+            cairo_line_to(cr, dx2, dock_y + dock_h - 12.0);
+            cairo_stroke(cr);
+            ix += div_w;
         }
+
         bool hov = (st->hovered == items[i].act);
         double iy = dock_y + (dock_h - icon_sz) / 2.0 - (hov ? 3.5 : 0.0);
         draw_squircle_icon(cr, ix, iy, icon_sz,
@@ -404,20 +603,7 @@ static void draw_dock_bar(BarState *st, cairo_t *cr, PangoLayout *layout) {
             rounded_rect(cr, ix + icon_sz / 2.0 - 6.0, dock_y + dock_h - 4.5, 12.0, 2.5, 1.2);
             cairo_set_source_rgba(cr, 0.95, 0.98, 1.0, 0.90);
             cairo_fill(cr);
-
-            double tw = 0, th = 0;
-            measure_text(layout, items[i].tip, &tw, &th);
-            double tip_w = tw + 18.0, tip_h = 20.0;
-            double tip_x = ix + icon_sz / 2.0 - tip_w / 2.0, tip_y = dock_y - tip_h - 4.0;
-            if (tip_x < 8.0) tip_x = 8.0;
-            if (tip_x + tip_w > (double)w - 8.0) tip_x = (double)w - 8.0 - tip_w;
-            rounded_rect(cr, tip_x, tip_y, tip_w, tip_h, 9.0);
-            cairo_set_source_rgba(cr, 0.075, 0.105, 0.165, 0.92);
-            cairo_fill_preserve(cr);
-            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.18);
-            cairo_set_line_width(cr, 1.0);
-            cairo_stroke(cr);
-            draw_text(cr, layout, items[i].tip, tip_x + 9.0, tip_y + tip_h / 2.0, 0.96, 0.98, 1.0, 0.96);
+            draw_tooltip(cr, layout, w, ix + icon_sz / 2.0, dock_y, items[i].tip);
         }
         add_hitbox(st, ix - 4.0, dock_y, icon_sz + 8.0, dock_h, items[i].act);
         ix += icon_sz + icon_gap;
@@ -471,7 +657,7 @@ static void draw_bar(BarState *st) {
     st->needs_redraw = false;
 }
 
-static ActionId hit_test(BarState *st, double x, double y) {
+static int hit_test(BarState *st, double x, double y) {
     for (int i = 0; i < st->hit_count; i++) {
         Hitbox *hb = &st->hits[i];
         if (x >= hb->x && x <= hb->x + hb->w && y >= hb->y && y <= hb->y + hb->h) return hb->action;
@@ -481,7 +667,7 @@ static ActionId hit_test(BarState *st, double x, double y) {
 static void ptr_enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf, wl_fixed_t sx, wl_fixed_t sy) {
     (void)p; (void)s; (void)sf; BarState *st = d;
     st->ptr_x = wl_fixed_to_double(sx); st->ptr_y = wl_fixed_to_double(sy);
-    ActionId h = hit_test(st, st->ptr_x, st->ptr_y);
+    int h = hit_test(st, st->ptr_x, st->ptr_y);
     if (h != st->hovered) { st->hovered = h; st->needs_redraw = true; }
 }
 static void ptr_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf) {
@@ -491,14 +677,14 @@ static void ptr_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surfa
 static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t sx, wl_fixed_t sy) {
     (void)p; (void)t; BarState *st = d;
     st->ptr_x = wl_fixed_to_double(sx); st->ptr_y = wl_fixed_to_double(sy);
-    ActionId h = hit_test(st, st->ptr_x, st->ptr_y);
+    int h = hit_test(st, st->ptr_x, st->ptr_y);
     if (h != st->hovered) { st->hovered = h; st->needs_redraw = true; }
 }
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t btn, uint32_t state) {
     (void)p; (void)s; (void)t; BarState *st = d;
     if (btn == BTN_LEFT && state == WL_POINTER_BUTTON_STATE_PRESSED) {
-        ActionId act = hit_test(st, st->ptr_x, st->ptr_y);
-        if (act != ACT_NONE) trigger_action(act);
+        int act = hit_test(st, st->ptr_x, st->ptr_y);
+        if (act != ACT_NONE) trigger_action(st, act);
     }
 }
 static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) {
@@ -573,6 +759,9 @@ int main(int argc, char **argv) {
     wl_surface_commit(st.surface);
 
     st.prev_cpu = read_cpu();
+    if (st.mode == MODE_DOCK) {
+        (void)poll_minimized_list(&st);
+    }
     wl_display_roundtrip(st.display);
     int wl_fd = wl_display_get_fd(st.display);
     time_t last_tick = 0;
@@ -587,12 +776,17 @@ int main(int argc, char **argv) {
                 st.cpu_pct = (dt > 0 && dt >= di) ? (int)(((dt - di) * 100) / dt) : 0;
                 st.prev_cpu = cur; last_tick = now; st.needs_redraw = true;
             }
+        } else {
+            if (poll_minimized_list(&st)) {
+                st.needs_redraw = true;
+            }
         }
         if (st.needs_redraw && st.configured) draw_bar(&st);
         while (wl_display_prepare_read(st.display) != 0) wl_display_dispatch_pending(st.display);
         wl_display_flush(st.display);
         struct pollfd pfd = { .fd = wl_fd, .events = POLLIN };
-        if (poll(&pfd, 1, 1000) > 0) {
+        int timeout_ms = (st.mode == MODE_DOCK) ? 200 : 1000;
+        if (poll(&pfd, 1, timeout_ms) > 0) {
             wl_display_read_events(st.display);
             wl_display_dispatch_pending(st.display);
         } else {

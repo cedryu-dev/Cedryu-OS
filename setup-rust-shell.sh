@@ -7,10 +7,10 @@ sudo apt update && sudo apt install -y fonts-jetbrains-mono fonts-wqy-microhei p
 cd "$HOME/dev/cedryu-os"
 cargo build --release -p cedryu-ctl --target x86_64-unknown-linux-musl
 install -Dm755 target/x86_64-unknown-linux-musl/release/cedryu-ctl \
-  "$HOME/dev/cedryu-independent/overlay/usr/bin/cedryu-ctl"
-strip "$HOME/dev/cedryu-independent/overlay/usr/bin/cedryu-ctl" || true
+  "$HOME/dev/Cedryu-OS/overlay/usr/bin/cedryu-ctl"
+strip "$HOME/dev/Cedryu-OS/overlay/usr/bin/cedryu-ctl" || true
 
-SHELL_CRATE="$HOME/dev/cedryu-independent/rust/cedryu-shell"
+SHELL_CRATE="$HOME/dev/Cedryu-OS/rust/cedryu-shell"
 mkdir -p "$SHELL_CRATE/src/bin"
 
 cat > "$SHELL_CRATE/Cargo.toml" <<'EOF'
@@ -500,7 +500,7 @@ EOF
 cd "$SHELL_CRATE"
 cargo build --release --target x86_64-unknown-linux-musl
 install -Dm755 target/x86_64-unknown-linux-musl/release/cedryu-bar \
-  "$HOME/dev/cedryu-independent/overlay/usr/bin/cedryu-bar"
+  "$HOME/dev/Cedryu-OS/overlay/usr/bin/cedryu-bar"
 install -Dm755 target/x86_64-unknown-linux-musl/release/cedryu-panel \
-  "$HOME/dev/cedryu-independent/overlay/usr/bin/cedryu-panel"
-ls -lh "$HOME/dev/cedryu-independent/overlay/usr/bin/cedryu-"*
+  "$HOME/dev/Cedryu-OS/overlay/usr/bin/cedryu-panel"
+ls -lh "$HOME/dev/Cedryu-OS/overlay/usr/bin/cedryu-"*

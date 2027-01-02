@@ -3,7 +3,7 @@ set -euo pipefail
 unset LD_LIBRARY_PATH
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 
-IND="$HOME/dev/cedryu-independent"
+IND="$HOME/dev/Cedryu-OS"
 BR="$IND/buildroot"
 EXT="$IND/br2-external"
 OVL="$IND/overlay"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-IND="$HOME/dev/cedryu-independent"
+IND="$HOME/dev/Cedryu-OS"
 KERNEL="$HOME/dev/cedryu-os/work/boot-x86_64/vmlinuz"
 KCFG="$HOME/dev/cedryu-kernel/linux-6.18.71/.config"
 ROOTFS="$IND/buildroot/output/images/rootfs.erofs"

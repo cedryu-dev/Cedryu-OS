@@ -1,13 +1,15 @@
-# Buildroot 主樹、下載快取與建置輸出（體積龐大，不可進 Git）
+# Buildroot 主樹、下載快取與建置輸出
 buildroot/
+buildroot-*/
+*.bak
 
 # Rust 編譯產物
 **/target/
 
-# 外部參考原始碼（若內含獨立 .git，避免產生空 gitlink）
+# 外部參考原始碼
 rust/niri-src/
 
-# 打包映像檔、快照與壓縮包（單檔可能超過 GitHub 100MB 限制）
+# 打包映像檔、快照與壓縮包（改由 GitHub Release 發佈）
 releases/
 *.erofs
 *.iso

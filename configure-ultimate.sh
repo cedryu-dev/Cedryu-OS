@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 unset LD_LIBRARY_PATH
-IND="$HOME/dev/cedryu-independent"
+IND="$HOME/dev/Cedryu-OS"
 BR="$IND/buildroot"
 
 cat > "$IND/cedryu_ultimate.fragment" <<EOF

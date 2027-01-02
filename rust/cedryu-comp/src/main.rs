@@ -40,8 +40,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Spawn a test client, that will run under Smallvil
     spawn_client();
 
-    event_loop.run(None, &mut state, move |_| {
-        // Smallvil is running
+    event_loop.run(None, &mut state, move |st| {
+        st.prune_dead_minimized();
     })?;
 
     Ok(())

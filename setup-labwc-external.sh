@@ -2,7 +2,7 @@
 set -euo pipefail
 unset LD_LIBRARY_PATH
 
-IND="$HOME/dev/cedryu-independent"
+IND="$HOME/dev/Cedryu-OS"
 BR="$IND/buildroot"
 EXT="$IND/br2-external"
 LABWC_VER="0.20.2"

@@ -20,6 +20,9 @@ pub enum TitlebarHit {
 
 #[derive(Debug, Clone)]
 pub struct MinimizedEntry {
+    pub id: u64,
+    pub app_id: String,
+    pub title: String,
     pub window: Window,
     pub saved_loc: Point<i32, Logical>,
 }

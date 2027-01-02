@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-IND="$HOME/dev/cedryu-independent"
+IND="$HOME/dev/Cedryu-OS"
 OVL="$IND/overlay"
 BR="$IND/buildroot"
 
@@ -304,7 +304,7 @@ cat > "$IND/post-build-cedryu.sh" <<'EOF'
 set -e
 TARGET_DIR="$1"
 KSRC="$HOME/dev/cedryu-kernel/linux-6.18.71"
-KMOD_CACHE="$HOME/dev/cedryu-independent/.kmods-staged"
+KMOD_CACHE="$HOME/dev/Cedryu-OS/.kmods-staged"
 
 mkdir -p "$TARGET_DIR/data" "$TARGET_DIR/home/cedryu"
 [ -f "$TARGET_DIR/etc/sudoers.d/cedryu" ] && chmod 0440 "$TARGET_DIR/etc/sudoers.d/cedryu"
